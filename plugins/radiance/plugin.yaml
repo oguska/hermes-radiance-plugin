@@ -1,0 +1,26 @@
+name: radiance
+label: Radiance Fleet
+version: 1.0.0
+description: >
+  Fleet tools for a Radiance inference server (the provider registered by the
+  companion model-provider plugin): radiance_fleet reads the live fleet state
+  (model residency cold/waiting/loading/resident/parked, wait reasons, load
+  progress, queue depth, pins, VRAM per card), and radiance_model_admin runs
+  the lifecycle actions load|unload|park|pin|unpin on one model. Server
+  endpoint from RADIANCE_BASE_URL (or model.base_url), key from
+  RADIANCE_API_KEY; loopback servers need neither.
+author: oguska
+homepage: https://radiance.stilldeadco.de
+provides_tools:
+  - radiance_fleet
+  - radiance_model_admin
+provides_hooks: []
+optional_env:
+  - name: RADIANCE_BASE_URL
+    description: "Radiance server base URL (default: http://127.0.0.1:8000/v1)"
+    prompt: "Radiance base URL"
+    password: false
+  - name: RADIANCE_API_KEY
+    description: "Bearer key, only if the Radiance server was started with an api-key"
+    prompt: "Radiance API key (leave empty for local no-auth)"
+    password: true

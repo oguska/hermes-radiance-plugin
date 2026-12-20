@@ -1,0 +1,11 @@
+name: radiance
+label: Radiance
+kind: model-provider
+version: 1.0.0
+description: >
+  Radiance inference server (local AMD-GPU / CPU engine). OpenAI-compatible
+  chat behind one port with a live fleet catalog: per-model context windows,
+  reasoning-effort vocabularies and vision capability are read from the
+  server itself; loopback endpoints need no API key.
+author: oguska
+homepage: https://radiance.stilldeadco.de

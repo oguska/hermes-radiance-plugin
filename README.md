@@ -1,0 +1,60 @@
+# hermes-radiance-plugin
+
+Hermes Agent integration for the [Radiance](https://radiance.stilldeadco.de)
+inference server (local AMD-GPU/CPU engine, OpenAI-compatible, one port for a
+whole model fleet) — the Hermes counterpart of reins' `radiance` provider.
+
+Two Hermes plugins live in this repo:
+
+| Package | Installs to | Gives Hermes |
+|---|---|---|
+| `model-providers/radiance/` | `~/.hermes/plugins/model-providers/radiance/` | A `radiance` model-provider profile: shows in `hermes model` / `/model`, live model picker from `/v1/models`, per-model **context length** (`max_model_len`), **reasoning-effort ladder** from `capabilities.reasoning_efforts`, **vision default** from `capabilities.image`, no-auth loopback key handling (`RADIANCE_API_KEY` optional). |
+| `plugins/radiance/` | `~/.hermes/plugins/radiance/` | Two tools in the `radiance` toolset: `radiance_fleet` (live residency/wait/queue/VRAM snapshot) and `radiance_model_admin` (`load` / `unload` / `park` / `pin` / `unpin` one model) — parity with reins' `reins providers fleet` / `/radiance`. |
+
+## Install
+
+```sh
+./install.sh          # rsync into $HERMES_HOME/plugins + enable the tools plugin
+```
+
+Restart any running Hermes app/gateway so the profile and tools load.
+
+## Configure
+
+```yaml
+# ~/.hermes/config.yaml
+model:
+  default: qwen3.8-flashnext-uncensored   # any id from the Radiance fleet
+  provider: radiance
+  base_url: http://127.0.0.1:8000/v1      # omit to use the default endpoint
+```
+
+`~/.hermes/.env` (both optional, loopback needs neither):
+
+```
+RADIANCE_BASE_URL=http://127.0.0.1:8000/v1   # default
+RADIANCE_API_KEY=                        # only if the server was started with an api-key
+```
+
+The provider keeps working with the historic `provider: radience` spelling
+(registered as an alias).
+
+## Design notes
+
+* The profile's `base_url` is intentionally empty: a loopback `base_url`
+  would map **every** `127.0.0.1` endpoint to Radiance in URL→provider
+  inference and break local-server detection for Ollama/llama.cpp/vLLM
+  (same reasoning as Hermes' built-in `lmstudio` profile). The default
+  endpoint is supplied via the `runtime_base_url` hook instead.
+* Catalog reads are TTL-cached (30 s); hot-path hooks (reasoning clamp,
+  vision default) answer from cache only and never block on the network.
+* Radiance loads models on demand and parks them on TTL/idle — a cold or
+  parked model is normal. `radiance_model_admin load` warms one explicitly;
+  the server always owns the final placement/drain decision.
+
+## Verify
+
+```sh
+hermes plugins list | grep radiance
+hermes chat -q "Reply with exactly: PONG"     # routes via the radiance profile
+```
