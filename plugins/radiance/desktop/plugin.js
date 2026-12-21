@@ -93,8 +93,11 @@ function FleetPane() {
     style: { padding: '8px 10px', fontSize: 12, overflowY: 'auto', height: '100%' },
     children: [
       jsx('div', {
-        style: { color: 'var(--ui-text-quaternary)', marginBottom: 6 },
-        children: (q.data.endpoint || '') + ' · v' + (f.version || '?') + ' · up ' + Math.round((f.uptime_s || 0) / 60) + 'm',
+        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, color: 'var(--ui-text-quaternary)' },
+        children: [
+          jsx('span', { children: (q.data.endpoint || '') + ' · v' + (f.version || '?') + ' · up ' + Math.round((f.uptime_s || 0) / 60) + 'm' }),
+          Tooltip({ content: 'apply pending fleet-YAML changes', children: Button({ size: 'sm', variant: 'ghost', disabled: busyRef.current, onClick: () => act('reload', ''), children: 'reload' }) }),
+        ],
       }),
       (f.cards || []).map((c) =>
         jsx('div', {

@@ -95,17 +95,22 @@ def fleet() -> dict:
 
 class AdminBody(BaseModel):
     action: str
-    model: str
+    model: str = ""
 
 
 @router.post("/admin")
 def admin(body: AdminBody) -> dict:
     action = (body.action or "").strip().lower()
     model = (body.model or "").strip()
-    if action not in ACTIONS or not model:
-        raise HTTPException(400, f"action must be one of {sorted(ACTIONS)} and model is required")
+    if action not in ACTIONS | {"reload"}:
+        raise HTTPException(400, f"action must be one of {sorted(ACTIONS | {'reload'})}")
+    if action != "reload" and not model:
+        raise HTTPException(400, "model is required except for 'reload'")
     root = _server_root()
-    url = f"{root}/admin/models/{urllib.parse.quote(model, safe='')}/{action}"
+    if action == "reload":
+        url = f"{root}/admin/reload"
+    else:
+        url = f"{root}/admin/models/{urllib.parse.quote(model, safe='')}/{action}"
     try:
         status, result = _request("POST", url, payload={})
     except urllib.error.HTTPError as exc:

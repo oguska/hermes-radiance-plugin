@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 TOOLSET = "radiance"
 DEFAULT_BASE_URL = "http://127.0.0.1:8000/v1"
 ACTIONS = ("load", "unload", "park", "pin", "unpin")
+SERVER_ACTIONS = ("reload",)  # server-level: no model required
 _TIMEOUT_S = 15.0
 _warm_lock = threading.Lock()
 _warm_last: dict[str, float] = {}
@@ -63,15 +64,16 @@ RADIANCE_MODEL_ADMIN_SCHEMA: dict[str, Any] = {
         "keeping restorable state; pin/unpin protects a model from idle eviction / makes room "
         "scheduling possible again. unload/park refuse models with active or queued work, and a "
         "pinned model must be unpin'ed first. Radiance owns the final scheduling decision; the "
-        "result reports what the server said, not a claim that memory moved."
+        "result reports what the server said, not a claim that memory moved. 'reload' is "
+        "server-level (applies pending fleet-YAML changes; omit model)."
     ),
     "parameters": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": list(ACTIONS), "description": "Lifecycle action."},
-            "model": {"type": "string", "description": "Exact model id from the Radiance fleet."},
+            "action": {"type": "string", "enum": list(ACTIONS) + list(SERVER_ACTIONS), "description": "Lifecycle action."},
+            "model": {"type": "string", "description": "Exact model id from the Radiance fleet (omit for 'reload')."},
         },
-        "required": ["action", "model"],
+        "required": ["action"],
     },
 }
 
@@ -184,12 +186,15 @@ def handle_fleet(args: dict, **kw) -> str:
 def handle_admin(args: dict, **kw) -> str:
     action = str(args.get("action") or "").strip().lower()
     model = str(args.get("model") or "").strip()
-    if action not in ACTIONS:
-        return json.dumps({"ok": False, "error": f"unknown action {action!r}; use one of {', '.join(ACTIONS)}"})
-    if not model:
+    if action not in ACTIONS + SERVER_ACTIONS:
+        return json.dumps({"ok": False, "error": f"unknown action {action!r}; use one of {', '.join(ACTIONS + SERVER_ACTIONS)}"})
+    if not model and action not in SERVER_ACTIONS:
         return json.dumps({"ok": False, "error": "model is required (exact id from radiance_fleet)"})
     root = _server_root()
-    url = f"{root}/admin/models/{urllib.parse.quote(model, safe='')}/{action}"
+    if action in SERVER_ACTIONS:
+        url = f"{root}/admin/{action}"
+    else:
+        url = f"{root}/admin/models/{urllib.parse.quote(model, safe='')}/{action}"
     try:
         status, body = _request("POST", url, payload={})
     except urllib.error.HTTPError as exc:
@@ -208,8 +213,12 @@ def handle_admin(args: dict, **kw) -> str:
     # Ground the mutation in observed state: what does the fleet show for this model now.
     ok_fleet, fleet = _fleet_snapshot()
     if ok_fleet and isinstance(fleet, dict):
-        now = next((m for m in fleet.get("models", []) if isinstance(m, dict) and m.get("id") == model), None)
-        result["model_state_now"] = _model_line(now) if now else "not_in_fleet"
+        if action in SERVER_ACTIONS:
+            result["server_says"] = {**(result.get("server_says") or {}),
+                                     "version": fleet.get("version"), "uptime_s": round(float(fleet.get("uptime_s") or 0))}
+        else:
+            now = next((m for m in fleet.get("models", []) if isinstance(m, dict) and m.get("id") == model), None)
+            result["model_state_now"] = _model_line(now) if now else "not_in_fleet"
     else:
         result["model_state_now"] = "unknown (fleet snapshot failed)"
     return json.dumps(result, ensure_ascii=False)

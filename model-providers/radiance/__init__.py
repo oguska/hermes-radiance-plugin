@@ -254,6 +254,12 @@ class RadianceProfile(ProviderProfile):
                 return mid
         return None
 
+    def implicit_max_output_tokens(self, *, model: str | None = None, base_url: str = "") -> int | None:
+        """Compaction reserves this much output headroom when no explicit max_tokens is set —
+        same figure reins sizes Radiance models with (16384 incl. thinking). Wire unchanged:
+        requests keep the server default; only Hermes' compaction threshold accounts for it."""
+        return 16384
+
     def missing_credentials_hint(self) -> str:
         return (
             "Radiance is a local inference server; loopback endpoints need no API key. "
