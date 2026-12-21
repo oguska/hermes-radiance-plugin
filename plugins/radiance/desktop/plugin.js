@@ -25,6 +25,13 @@ function useFleet() {
     queryKey: qk,
     queryFn: () => api.rest('/fleet', { timeoutMs: 8000 }),
     refetchInterval: 2000,
+    // Survive gateway restarts: keep polling unfocused, resume on focus/reconnect,
+    // and don't inherit a global 'offline' pause after the app's WS door drops (networkMode).
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    networkMode: 'always',
+    retry: 1,
   });
 }
 
