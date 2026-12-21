@@ -51,7 +51,7 @@ def _server_root() -> str:
         try:
             from hermes_cli.config import load_config
             cfg = (load_config() or {}).get("model")
-            if isinstance(cfg, dict):
+            if isinstance(cfg, dict) and cfg.get("provider") in ("radiance", "radience"):
                 base = str(cfg.get("base_url") or "").strip()
         except Exception:
             base = ""
@@ -112,7 +112,7 @@ def admin(body: AdminBody) -> dict:
     else:
         url = f"{root}/admin/models/{urllib.parse.quote(model, safe='')}/{action}"
     try:
-        status, result = _request("POST", url, payload={})
+        status, result = _request("POST", url, payload={}, timeout=120 if action in ("load", "pin") else 10)
     except urllib.error.HTTPError as exc:
         try:
             detail = json.loads(exc.read().decode())
@@ -120,5 +120,8 @@ def admin(body: AdminBody) -> dict:
             detail = exc.strerror
         raise HTTPException(exc.code, detail) from exc
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        # A read timeout doesn't cancel placement. Never replay a load automatically.
+        if action in ("load", "pin") and isinstance(getattr(exc, "reason", exc), TimeoutError):
+            return {"ok": False, "unconfirmed": True, "action": action, "model": model}
         raise HTTPException(502, f"unreachable: {exc}") from exc
     return {"ok": status < 400, "action": action, "model": model, "result": result}

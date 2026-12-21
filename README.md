@@ -9,8 +9,26 @@ Two Hermes plugins live in this repo:
 | Package | Installs to | Gives Hermes |
 |---|---|---|
 | `model-providers/radiance/` | `~/.hermes/plugins/model-providers/radiance/` | A `radiance` model-provider profile: shows in `hermes model` / `/model`, live model picker from `/v1/models`, per-model **context length** (`max_model_len`), **reasoning-effort ladder** from `capabilities.reasoning_efforts`, **vision default** from `capabilities.image`, no-auth loopback key handling (`RADIANCE_API_KEY` optional). |
-| `plugins/radiance/` | `~/.hermes/plugins/radiance/` | Two tools in the `radiance` toolset: `radiance_fleet` (live residency/wait/queue/VRAM snapshot) and `radiance_model_admin` (`load` / `unload` / `park` / `pin` / `unpin` one model) — parity with reins' `reins providers fleet` / `/radiance`. A `pre_api_request` hook fires an async warm-load when a turn targets a cold/parked model (reins-style selection load), and `dashboard/plugin_api.py` exposes the fleet REST backend (`/api/plugins/radiance/{fleet,admin}`) for the desktop UI. |
+| `plugins/radiance/` | `~/.hermes/plugins/radiance/` | Four tools in the `radiance` toolset: `radiance_embed`, `radiance_rerank`, `radiance_fleet` (live residency/wait/queue/VRAM snapshot) and `radiance_model_admin` (`load` / `unload` / `park` / `pin` / `unpin` one model) — parity with reins' `reins providers fleet` / `/radiance`. A `pre_api_request` hook fires an async warm-load when a turn targets a cold/parked model (reins-style selection load), and `dashboard/plugin_api.py` exposes the fleet REST backend (`/api/plugins/radiance/{fleet,admin}`) for the desktop UI. |
 | desktop half | `~/.hermes/desktop-plugins/radiance/plugin.js` | Live **Radiance fleet pane** (right dock): per-model residency with **load phase + byte progress bar**, wait reason, pins, per-card VRAM bars, and inline load/park/unload/pin buttons — plus a statusbar chip showing the active model's state. |
+
+## Retrieval and inspection
+
+* `radiance_embed` takes an embedding `model` and `input` (array of texts).
+  It returns full indexed vectors, so keep batches small.
+* `radiance_rerank` takes a reranker `model`, `query`, `documents` and optional
+  `top_n` (zero or omitted means all). Scores refer to the original zero-based indexes.
+  Both retrieval calls go directly to Radiance, not through the chat model.
+* `radiance_fleet` accepts an optional resident `model` to inspect placement,
+  context, concurrency, prefix cache and KV groups without loading a cold model.
+* `radiance_model_admin` with `action: reload_check` validates `candidate` YAML
+  (up to 1 MiB, no secrets) and lists physical and virtual models. It never writes
+  the file. `reload` separately applies the server's **on-disk** configuration.
+
+Set `RADIANCE_BASE_URL` for a non-default server when chatting with another
+provider. The plugin only inherits `model.base_url` for Radiance.
+
+Run tests with `python -B -m unittest discover -s tests`.
 
 ## Wire details (reins-parity behavior)
 

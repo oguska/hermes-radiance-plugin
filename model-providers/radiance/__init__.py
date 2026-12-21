@@ -89,7 +89,7 @@ def _resolved_base(base_url: str = "") -> str:
         from hermes_cli.config import load_config
 
         model_cfg = (load_config() or {}).get("model")
-        if isinstance(model_cfg, dict) and str(model_cfg.get("base_url") or "").strip():
+        if isinstance(model_cfg, dict) and model_cfg.get("provider") in ("radiance", "radience") and str(model_cfg.get("base_url") or "").strip():
             return normalize_base_url(str(model_cfg["base_url"]))
     except Exception:
         pass

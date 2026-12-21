@@ -2,7 +2,7 @@ name: radiance
 label: Radiance Fleet
 version: 1.0.0
 description: >
-  Fleet tools for a Radiance inference server (the provider registered by the
+  Fleet and retrieval tools (radiance_embed, radiance_rerank) for a Radiance inference server (the provider registered by the
   companion model-provider plugin): radiance_fleet reads the live fleet state
   (model residency cold/waiting/loading/resident/parked, wait reasons, load
   progress, queue depth, pins, VRAM per card), and radiance_model_admin runs
@@ -14,6 +14,8 @@ homepage: https://radiance.stilldeadco.de
 provides_tools:
   - radiance_fleet
   - radiance_model_admin
+  - radiance_embed
+  - radiance_rerank
 provides_hooks: []
 optional_env:
   - name: RADIANCE_BASE_URL

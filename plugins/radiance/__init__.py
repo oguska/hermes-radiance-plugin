@@ -1,7 +1,8 @@
 """Radiance fleet tools for Hermes.
 
 Companion to the ``radiance`` model-provider plugin (same repo): the provider
-profile drives inference; these two tools expose the server's fleet admin API
+profile drives inference; the retrieval tools call embeddings and rerank directly;
+the fleet tools expose the server's fleet admin API
 so the agent can see and steer model residency the way reins'
 ``reins providers fleet`` / ``/radiance`` does.
 
@@ -14,7 +15,7 @@ so the agent can see and steer model residency the way reins'
   models must be unpinned first.
 
 Endpoint resolution: ``RADIANCE_BASE_URL`` (``~/.hermes/.env`` preferred),
-else the configured ``model.base_url`` when it is an http(s) URL, else
+else ``model.base_url`` when Radiance is the selected provider, else
 ``http://127.0.0.1:8000/v1``. Admin routes accept any base form; the tools
 normalize to the server root. ``RADIANCE_API_KEY`` is sent as a bearer key
 only when set (loopback admin routes are keyless).
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import urllib.error
@@ -36,7 +38,7 @@ logger = logging.getLogger(__name__)
 TOOLSET = "radiance"
 DEFAULT_BASE_URL = "http://127.0.0.1:8000/v1"
 ACTIONS = ("load", "unload", "park", "pin", "unpin")
-SERVER_ACTIONS = ("reload",)  # server-level: no model required
+SERVER_ACTIONS = ("reload", "reload_check")  # server-level: no model required
 _TIMEOUT_S = 15.0
 _warm_lock = threading.Lock()
 _warm_last: dict[str, float] = {}
@@ -51,7 +53,9 @@ RADIANCE_FLEET_SCHEMA: dict[str, Any] = {
         "after radiance_model_admin to confirm what the server actually did. A parked model is "
         "normal idle policy, not an error — the next request restores it under server policy."
     ),
-    "parameters": {"type": "object", "properties": {}, "required": []},
+    "parameters": {"type": "object", "properties": {
+        "model": {"type": "string", "description": "Optional resident model ID for non-warming context, cache and placement details."},
+    }, "required": []},
 }
 
 RADIANCE_MODEL_ADMIN_SCHEMA: dict[str, Any] = {
@@ -65,11 +69,13 @@ RADIANCE_MODEL_ADMIN_SCHEMA: dict[str, Any] = {
         "scheduling possible again. unload/park refuse models with active or queued work, and a "
         "pinned model must be unpin'ed first. Radiance owns the final scheduling decision; the "
         "result reports what the server said, not a claim that memory moved. 'reload' is "
-        "server-level (applies pending fleet-YAML changes; omit model)."
+        "server-level (applies pending fleet-YAML changes; omit model). reload_check validates "
+        "candidate YAML without installing or applying it. Never include secrets."
     ),
     "parameters": {
         "type": "object",
         "properties": {
+            "candidate": {"type": "string", "description": "Only for reload_check: proposed YAML, up to 1 MiB."},
             "action": {"type": "string", "enum": list(ACTIONS) + list(SERVER_ACTIONS), "description": "Lifecycle action."},
             "model": {"type": "string", "description": "Exact model id from the Radiance fleet (omit for 'reload')."},
         },
@@ -95,7 +101,7 @@ def _server_root() -> str:
             from hermes_cli.config import load_config
 
             model_cfg = (load_config() or {}).get("model")
-            if isinstance(model_cfg, dict):
+            if isinstance(model_cfg, dict) and model_cfg.get("provider") in ("radiance", "radience"):
                 base = str(model_cfg.get("base_url") or "").strip()
         except Exception:
             base = ""
@@ -111,11 +117,14 @@ def _api_key() -> str:
     return _read_env("RADIANCE_API_KEY")
 
 
-def _request(method: str, url: str, payload: dict | None = None, timeout: float = _TIMEOUT_S):
+def _request(method: str, url: str, payload: dict | bytes | None = None, timeout: float = _TIMEOUT_S):
     """Return (status, parsed_json_or_text). Raises urllib errors to the caller."""
     data = None
     headers = {"Accept": "application/json"}
-    if payload is not None:
+    if isinstance(payload, bytes):
+        data = payload
+        headers["Content-Type"] = "application/yaml"
+    elif payload is not None:
         data = json.dumps(payload).encode()
         headers["Content-Type"] = "application/json"
     key = _api_key()
@@ -161,6 +170,27 @@ def _model_line(card: dict) -> dict:
     return line
 
 
+def _model_info(model: str) -> dict:
+    query = urllib.parse.urlencode({"model": model})
+    _, info = _request("GET", f"{_server_root()}/server_info?{query}")
+    server = info.get("server") if isinstance(info, dict) else None
+    if not isinstance(server, dict) or server.get("model") != model:
+        raise ValueError("Radiance returned mismatched model diagnostics")
+
+    def select(obj, keys):
+        return {k: obj[k] for k in keys if type(obj.get(k)) in (str, int, bool)}
+
+    result = {"server": select(server, ("model", "max_model_len", "max_in_flight"))}
+    engine = info.get("engine")
+    if isinstance(engine, dict):
+        details = select(engine, ("placement", "prefix_cache", "checkpoint_slots"))
+        if isinstance(engine.get("kv_groups"), list):
+            details["kv_groups"] = [select(group, ("name", "kind", "bytes"))
+                                    for group in engine["kv_groups"] if isinstance(group, dict)]
+        result["engine"] = details
+    return result
+
+
 def handle_fleet(args: dict, **kw) -> str:
     ok, data = _fleet_snapshot()
     if not ok:
@@ -175,6 +205,15 @@ def handle_fleet(args: dict, **kw) -> str:
         "cards": data.get("cards", []),
         "warm_up": data.get("warm_up"),
     }
+    model = args.get("model")
+    if model is not None:
+        if not _text(model) or not any(m["id"] == model and m["state"] == "resident" for m in models):
+            out["model_info_error"] = "Inspection requires a resident physical model"
+        else:
+            try:
+                out["model_info"] = _model_info(model)
+            except (OSError, ValueError) as exc:
+                out["model_info_error"] = str(exc)
     if data.get("host"):
         out["host"] = {
             k: round((v or 0) / (1 << 30), 2)
@@ -186,6 +225,30 @@ def handle_fleet(args: dict, **kw) -> str:
 def handle_admin(args: dict, **kw) -> str:
     action = str(args.get("action") or "").strip().lower()
     model = str(args.get("model") or "").strip()
+    if action == "reload_check":
+        candidate = args.get("candidate")
+        if model or not _text(candidate) or len(candidate.encode()) > 1 << 20:
+            return json.dumps({"ok": False, "error": "Provide only candidate YAML (up to 1 MiB) for reload_check"})
+        try:
+            _, plan = _request("POST", _server_root() + "/admin/reload/check", candidate.encode())
+        except urllib.error.HTTPError as exc:
+            error = f"Radiance reload check HTTP {exc.code}"
+            try:
+                message = json.loads(exc.read(8192))["error"]["message"]
+                if _text(message):
+                    error += f": {message[:512]}"
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            return json.dumps({"ok": False, "error": error})
+        except (OSError, ValueError):
+            return json.dumps({"ok": False, "error": "Radiance reload check failed"})
+        if not isinstance(plan, dict) or not all(
+            isinstance(plan.get(k), list) and all(map(_text, plan[k])) for k in ("models", "virtual")
+        ):
+            return json.dumps({"ok": False, "error": "Missing Radiance reload plan"})
+        return json.dumps({"ok": True, "action": action, "models": plan["models"], "virtual": plan["virtual"]})
+    if "candidate" in args or (action == "reload" and model):
+        return json.dumps({"ok": False, "error": "candidate is only for reload_check; reload takes no model"})
     if action not in ACTIONS + SERVER_ACTIONS:
         return json.dumps({"ok": False, "error": f"unknown action {action!r}; use one of {', '.join(ACTIONS + SERVER_ACTIONS)}"})
     if not model and action not in SERVER_ACTIONS:
@@ -258,6 +321,98 @@ def _warm_hook(provider: str = "", model: str = "", base_url: str = "", **_kw) -
     threading.Thread(target=_fire, daemon=True).start()
 
 
+_TEXT = {"type": "string", "minLength": 1}
+_BATCH = {"type": "array", "minItems": 1, "items": _TEXT}
+
+
+def _retrieval_schema(name, description, properties, required):
+    return {"name": name, "description": description, "parameters": {
+        "type": "object", "properties": {"model": _TEXT, **properties},
+        "required": ["model", *required], "additionalProperties": False,
+    }}
+
+
+RERANK_SCHEMA = _retrieval_schema(
+    "radiance_rerank", "Rank documents with a Radiance reranker model. Returns original "
+    "zero-based indexes and descending relevance scores. Omit top_n or use zero for all.",
+    {"query": _TEXT, "documents": _BATCH, "top_n": {"type": "integer", "minimum": 0}},
+    ["query", "documents"],
+)
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _retrieve(path, payload, field, batch, validate):
+    try:
+        if not _text(payload["model"]) or not isinstance(batch, list) or not batch or not all(map(_text, batch)):
+            raise ValueError("Provide a model and a nonempty batch of nonblank strings")
+        _, body = _request("POST", _server_root() + path, payload, timeout=120)
+        rows = body.get(field) if isinstance(body, dict) else None
+        expected = min(len(batch), payload.get("top_n", len(batch)))
+        if not isinstance(rows, list) or len(rows) != expected:
+            raise ValueError("Invalid Radiance result count")
+        seen = set()
+        for row in rows:
+            index = row.get("index") if isinstance(row, dict) else None
+            if type(index) is not int or not 0 <= index < len(batch) or index in seen:
+                raise ValueError("Invalid or duplicate Radiance result index")
+            seen.add(index)
+        validate(rows)
+        return json.dumps({"ok": True, "model": payload["model"], field: rows}, allow_nan=False)
+    except urllib.error.HTTPError as exc:
+        return json.dumps({"ok": False, "error": f"Radiance HTTP {exc.code}"})
+    except (OSError, ValueError, OverflowError) as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+
+
+def handle_rerank(args: dict, **kw) -> str:
+    top = args.get("top_n", 0)
+    if not _text(args.get("query")) or type(top) is not int or top < 0:
+        return json.dumps({"ok": False, "error": "Expected nonblank query and nonnegative integer top_n"})
+    payload = {key: args.get(key) for key in ("model", "query", "documents")}
+    if top:
+        payload["top_n"] = top
+
+    def validate(rows):
+        previous = math.inf
+        for row in rows:
+            score = row.get("relevance_score")
+            if not _finite(score) or score > previous:
+                raise ValueError("Invalid or unordered Radiance relevance scores")
+            previous = score
+
+    return _retrieve("/v1/rerank", payload, "results", payload["documents"], validate)
+
+
+EMBED_SCHEMA = _retrieval_schema(
+    "radiance_embed", "Embed a small text batch with a Radiance embedding model. "
+    "Returns full vectors with zero-based input indexes; use radiance_rerank for ranking.",
+    {"input": _BATCH}, ["input"],
+)
+
+
+def handle_embed(args: dict, **kw) -> str:
+    payload = {key: args.get(key) for key in ("model", "input")}
+
+    def validate(rows):
+        dimension = None
+        for row in rows:
+            vector = row.get("embedding")
+            if not isinstance(vector, list) or not vector or not all(map(_finite, vector)):
+                raise ValueError("Invalid Radiance embedding vector")
+            if dimension is not None and len(vector) != dimension:
+                raise ValueError("Inconsistent Radiance embedding dimensions")
+            dimension = len(vector)
+
+    return _retrieve("/v1/embeddings", payload, "data", payload["input"], validate)
+
+
 def register(ctx) -> None:
     """Plugin entry point — called by the Hermes plugin loader."""
     ctx.register_tool(
@@ -268,7 +423,15 @@ def register(ctx) -> None:
         name="radiance_model_admin", toolset=TOOLSET, schema=RADIANCE_MODEL_ADMIN_SCHEMA,
         handler=handle_admin, check_fn=lambda: True, emoji="🔆",
     )
+    ctx.register_tool(
+        name="radiance_rerank", toolset=TOOLSET, schema=RERANK_SCHEMA,
+        handler=handle_rerank, check_fn=lambda: True, emoji="🔆",
+    )
+    ctx.register_tool(
+        name="radiance_embed", toolset=TOOLSET, schema=EMBED_SCHEMA,
+        handler=handle_embed, check_fn=lambda: True, emoji="🔆",
+    )
     ctx.register_hook("pre_api_request", _warm_hook)
 
 
-__all__ = ["register", "handle_fleet", "handle_admin"]
+__all__ = ["register", "handle_fleet", "handle_admin", "handle_embed", "handle_rerank"]
