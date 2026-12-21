@@ -50,6 +50,16 @@ RADIANCE_API_KEY=                        # only if the server was started with a
 The provider keeps working with the historic `provider: radience` spelling
 (registered as an alias).
 
+## Gotchas
+
+* `plugins/radiance/dashboard/plugin_api.py` (the REST backend the desktop pane polls) is
+  mounted **only at gateway startup**. Editing it, or running
+  `hermes plugins disable/enable radiance`, unmounts `/api/plugins/radiance/*` until the
+  gateway restarts — the pane then shows "Radiance unreachable..." while chat/tooling keep
+  working. Fix: `hermes gateway restart`.
+* Desktop plugin (`desktop-plugins/radiance/plugin.js`) hot-reloads on save; import `jsx`
+  from `react/jsx-runtime`, not from `@hermes/plugin-sdk`.
+
 ## Design notes
 
 * The profile's `base_url` is intentionally empty: a loopback `base_url`
