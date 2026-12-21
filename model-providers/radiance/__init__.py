@@ -80,7 +80,20 @@ def normalize_base_url(base_url: str) -> str:
 
 
 def _resolved_base(base_url: str = "") -> str:
-    return normalize_base_url(base_url or _read_env(URL_ENV) or DEFAULT_BASE_URL)
+    if base_url:
+        return normalize_base_url(base_url)
+    env = _read_env(URL_ENV)
+    if env:
+        return normalize_base_url(env)
+    try:  # the endpoint the user actually chats at (model.base_url) beats the built-in default
+        from hermes_cli.config import load_config
+
+        model_cfg = (load_config() or {}).get("model")
+        if isinstance(model_cfg, dict) and str(model_cfg.get("base_url") or "").strip():
+            return normalize_base_url(str(model_cfg["base_url"]))
+    except Exception:
+        pass
+    return DEFAULT_BASE_URL
 
 
 def _fetch_catalog(base: str, api_key: str, timeout: float = 6.0) -> dict[str, dict[str, Any]] | None:
@@ -125,6 +138,27 @@ def _cached_catalog(base: str) -> dict[str, dict[str, Any]]:
         return _catalog_cache.get(base.rstrip("/"), (0.0, {}))[1]
     except Exception:
         return {}
+
+
+def _picker_catalog(force_refresh: bool = False) -> list[str] | None:
+    """Provider-owned model-picker catalog (`ProviderProfile.picker_catalog`).
+
+    This is REQUIRED, not an optimization: core's generic `_profile_live_catalog` only probes
+    providers whose profile has a non-empty ``base_url`` AND a resolved key — ours is loopback
+    no-auth with an intentionally empty ``base_url``, so without this hook the picker shows the
+    (empty) curated list instead of the live fleet.
+    """
+    if force_refresh:
+        with _catalog_lock:
+            _catalog_cache.clear()
+    cards = _catalog(_resolved_base(), _read_env(KEY_ENV))
+    if not cards:
+        return None
+    ids = [
+        mid for mid, card in cards.items()
+        if (card.get("capabilities") or {}).get("chat", True) is not False
+    ]
+    return ids or None
 
 
 class RadianceProfile(ProviderProfile):
@@ -200,6 +234,22 @@ class RadianceProfile(ProviderProfile):
             f"and {URL_ENV} to point Hermes at a non-default endpoint."
         )
 
+    def probe_models(
+        self, *, base_url: str, api_key: str | None = None, timeout: float = 5.0,
+    ) -> tuple[list[str] | None, str, str] | None:
+        # Host-matched relay probe (probe_api_models -> profile_for_host): answer from the
+        # fleet catalog so the no-auth endpoint needs no generic-probe key gate.
+        base = normalize_base_url(base_url)
+        if not _catalog(base, api_key or ""):
+            return None
+        ids = [
+            mid for mid, card in _catalog(base, api_key or "").items()
+            if (card.get("capabilities") or {}).get("chat", True) is not False
+        ]
+        if not ids:
+            return None
+        return ids, base.rstrip("/") + "/models", base
+
     def invalidate_catalog_cache(self) -> None:
         with _catalog_lock:
             _catalog_cache.clear()
@@ -215,6 +265,8 @@ register_provider(RadianceProfile(
     base_url_env_var=URL_ENV,
     base_url="",  # loopback must not claim 127.0.0.1 in URL->provider inference
     api_mode="chat_completions",
+    picker_catalog=_picker_catalog,  # required: generic live-probe path needs base_url+key
+    relay_aware_catalog=True,  # our source owns endpoint resolution (env/config/default)
     supports_vision=True,  # fleet cards gate per-model; chat models here take image parts
     forwards_max_tokens=True,  # radiance honors max_tokens on auxiliary calls too
     default_aux_model="",  # empty = auxiliary calls reuse the main (local) model
