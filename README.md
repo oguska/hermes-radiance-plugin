@@ -52,11 +52,13 @@ The provider keeps working with the historic `provider: radience` spelling
 
 ## Gotchas
 
-* `plugins/radiance/dashboard/plugin_api.py` (the REST backend the desktop pane polls) is
-  mounted **only at gateway startup**. Editing it, or running
-  `hermes plugins disable/enable radiance`, unmounts `/api/plugins/radiance/*` until the
-  gateway restarts — the pane then shows "Radiance unreachable..." while chat/tooling keep
-  working. Fix: `hermes gateway restart`.
+* `plugins/radiance/dashboard/` needs BOTH `manifest.json` (with `"api": "plugin_api.py"`) and
+  the router file, and `plugins.enabled` must explicitly list `radiance` — the dashboard web
+  server mounts `/api/plugins/radiance/*` only when both hold, at startup. Missing either:
+  the pane shows "Radiance unreachable..." and the console logs
+  `[radiance] poll ERR: 404 {"detail":"Not Found"}` (raw curl gets 401 instead — auth runs
+  before routing, don't be fooled). Editing the router or toggling plugins still requires
+  `hermes gateway restart`.
 * Desktop plugin (`desktop-plugins/radiance/plugin.js`) hot-reloads on save; import `jsx`
   from `react/jsx-runtime`, not from `@hermes/plugin-sdk`.
 

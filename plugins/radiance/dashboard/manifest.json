@@ -1,0 +1,9 @@
+{
+  "name": "radiance",
+  "label": "Radiance",
+  "description": "Radiance inference fleet: live model residency, load progress, VRAM per card, and lifecycle controls.",
+  "icon": "Cpu",
+  "version": "1.0.0",
+  "tab": { "path": "/radiance", "position": "end", "hidden": true },
+  "api": "plugin_api.py"
+}

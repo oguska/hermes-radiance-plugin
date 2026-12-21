@@ -8,6 +8,7 @@ import { jsx } from 'react/jsx-runtime';
 
 // The scoped backend ctx arrives in register(ctx); components read it through here.
 let api = null;
+let toldOnce = false;
 
 const qk = ['radiance', 'fleet'];
 
@@ -23,7 +24,19 @@ function gib(bytes) {
 function useFleet() {
   return useQuery({
     queryKey: qk,
-    queryFn: () => api.rest('/fleet', { timeoutMs: 8000 }),
+    queryFn: async () => {
+      try {
+        const r = await api.rest('/fleet', { timeoutMs: 8000 });
+        console.log('[radiance] poll ok:', JSON.stringify(r).slice(0, 160));
+        if (!r || !r.ok) { if (!toldOnce) { toldOnce = true; host.notify({ kind: 'error', message: 'radiance poll bad payload: ' + JSON.stringify(r).slice(0, 140) }); } }
+        return r;
+      } catch (e) {
+        const d = String((e && ((e.status ? 'HTTP ' + e.status + ' ' : '') + (e.message || ''))) || e);
+        console.log('[radiance] poll ERR:', d);
+        if (!toldOnce) { toldOnce = true; host.notify({ kind: 'error', message: 'radiance poll ERR ' + d.slice(0, 140) }); }
+        throw e;
+      }
+    },
     refetchInterval: 2000,
     // Survive gateway restarts: keep polling unfocused, resume on focus/reconnect,
     // and don't inherit a global 'offline' pause after the app's WS door drops (networkMode).
