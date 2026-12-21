@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Check installer and Python plugins
+        run: |
+          bash -n install.sh
+          python -m compileall -q plugins model-providers
+          python -m unittest discover -s tests -v
+      - name: Exercise desktop controls
+        run: |
+          node --check plugins/radiance/desktop/plugin.js
+          npm install --prefix "$RUNNER_TEMP/ui" --no-save --ignore-scripts --no-audit --no-fund react@19.2.4 react-dom@19.2.4 jsdom@26.1.0 radix-ui@1.4.3
+          HERMES_DESKTOP="$RUNNER_TEMP/ui" node tests/pane.cjs

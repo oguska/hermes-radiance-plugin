@@ -10,13 +10,14 @@ description: >
   endpoint from RADIANCE_BASE_URL (or model.base_url), key from
   RADIANCE_API_KEY; loopback servers need neither.
 author: oguska
-homepage: https://radiance.stilldeadco.de
+homepage: https://github.com/oguska/hermes-radiance-plugin
 provides_tools:
   - radiance_fleet
   - radiance_model_admin
   - radiance_embed
   - radiance_rerank
-provides_hooks: []
+provides_hooks: [pre_api_request]
+requires_hermes: ">=1.0.8"
 optional_env:
   - name: RADIANCE_BASE_URL
     description: "Radiance server base URL (default: http://127.0.0.1:8000/v1)"

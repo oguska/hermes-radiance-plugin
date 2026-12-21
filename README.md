@@ -52,8 +52,10 @@ Run tests with `python -B -m unittest discover -s tests`.
 
 ## Install
 
+[Download the latest release](https://github.com/oguska/hermes-radiance-plugin/releases/latest) and extract it, or clone this repository. Use Hermes 1.0.8 or newer. The installer replaces the Radiance plugin directories and sets the Radiance provider URL (override with `RADIANCE_INSTALL_URL`). See [network access and permissions](plugins/radiance/README.md#data-and-permissions).
+
 ```sh
-./install.sh          # rsync into $HERMES_HOME/plugins + enable the tools plugin
+./install.sh          # install both packages and enable the tools plugin
 ```
 
 Restart any running Hermes app/gateway so the profile and tools load.
