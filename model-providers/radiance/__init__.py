@@ -206,8 +206,8 @@ class RadianceProfile(ProviderProfile):
             return None
         return ctx if ctx > 0 else None
 
-    def supported_reasoning_efforts(self, model: str | None) -> tuple[str, ...] | None:
-        # Hot path: answer from cache only, None (unknown) while cold.
+    def _efforts_for(self, model: str) -> tuple[str, ...] | None:
+        """Cache-only read of the model's published effort ladder; None = unknown."""
         if not model:
             return None
         card = _cached_catalog(_resolved_base()).get(model)
@@ -220,6 +220,33 @@ class RadianceProfile(ProviderProfile):
         if isinstance(efforts, list) and efforts:
             return tuple(str(e) for e in efforts)
         return () if caps.get("reasoning") is False else None
+
+    def supported_reasoning_efforts(self, model: str | None) -> tuple[str, ...] | None:
+        # Hot path: answer from cache only, None (unknown) while cold.
+        return self._efforts_for(model)
+
+    def build_api_kwargs_extras(
+        self, *, reasoning_config: dict | None = None, model: str | None = None, **context: Any,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Radiance-native reasoning: top-level ``reasoning_effort`` clamped onto the model's
+        published ladder (server maps effort->thinking token budgets via its
+        ``reasoning-effort-map``/``reasoning-effort-budgets`` model config). Disable = the
+        ladder's ``none`` level when published, else llama.cpp's
+        ``chat_template_kwargs.enable_thinking:false``. Unknown ladder -> the generic nested
+        ``reasoning`` body (radiance ignores keys it does not model)."""
+        if not isinstance(reasoning_config, dict) or not reasoning_config:
+            return {}, {}
+        from agent.reasoning_effort import clamp_effort, generic_nested_reasoning
+
+        ladder = self._efforts_for(model or "")
+        if not ladder:
+            return generic_nested_reasoning(reasoning_config), {}
+        if reasoning_config.get("enabled") is False:
+            if "none" in ladder:
+                return {}, {"reasoning_effort": "none"}
+            return {"chat_template_kwargs": {"enable_thinking": False}}, {}
+        effort = clamp_effort(reasoning_config.get("effort") or "medium", ladder)
+        return {}, ({"reasoning_effort": effort} if effort else {})
 
     def default_vision_model(self) -> str | None:
         for mid, card in _cached_catalog(_resolved_base()).items():

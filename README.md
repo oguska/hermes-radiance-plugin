@@ -9,7 +9,18 @@ Two Hermes plugins live in this repo:
 | Package | Installs to | Gives Hermes |
 |---|---|---|
 | `model-providers/radiance/` | `~/.hermes/plugins/model-providers/radiance/` | A `radiance` model-provider profile: shows in `hermes model` / `/model`, live model picker from `/v1/models`, per-model **context length** (`max_model_len`), **reasoning-effort ladder** from `capabilities.reasoning_efforts`, **vision default** from `capabilities.image`, no-auth loopback key handling (`RADIANCE_API_KEY` optional). |
-| `plugins/radiance/` | `~/.hermes/plugins/radiance/` | Two tools in the `radiance` toolset: `radiance_fleet` (live residency/wait/queue/VRAM snapshot) and `radiance_model_admin` (`load` / `unload` / `park` / `pin` / `unpin` one model) — parity with reins' `reins providers fleet` / `/radiance`. |
+| `plugins/radiance/` | `~/.hermes/plugins/radiance/` | Two tools in the `radiance` toolset: `radiance_fleet` (live residency/wait/queue/VRAM snapshot) and `radiance_model_admin` (`load` / `unload` / `park` / `pin` / `unpin` one model) — parity with reins' `reins providers fleet` / `/radiance`. A `pre_api_request` hook fires an async warm-load when a turn targets a cold/parked model (reins-style selection load), and `dashboard/plugin_api.py` exposes the fleet REST backend (`/api/plugins/radiance/{fleet,admin}`) for the desktop UI. |
+| desktop half | `~/.hermes/desktop-plugins/radiance/plugin.js` | Live **Radiance fleet pane** (right dock): per-model residency with **load phase + byte progress bar**, wait reason, pins, per-card VRAM bars, and inline load/park/unload/pin buttons — plus a statusbar chip showing the active model's state. |
+
+## Wire details (reins-parity behavior)
+
+* Reasoning: Hermes' effort is clamped onto each model's published
+  `reasoning_efforts` ladder and sent as top-level `reasoning_effort`
+  (Radiance maps effort -> thinking token budgets server-side via
+  `reasoning-effort-map`/`reasoning-effort-budgets`). Disable = the ladder's
+  `none` level, else `chat_template_kwargs.enable_thinking: false`.
+* Cold model: the first API request of a turn fires `POST /admin/models/<id>/load`
+  in the background (60 s dedupe) so placement + progress show immediately.
 
 ## Install
 

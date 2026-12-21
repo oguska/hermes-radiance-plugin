@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,6 +37,8 @@ TOOLSET = "radiance"
 DEFAULT_BASE_URL = "http://127.0.0.1:8000/v1"
 ACTIONS = ("load", "unload", "park", "pin", "unpin")
 _TIMEOUT_S = 15.0
+_warm_lock = threading.Lock()
+_warm_last: dict[str, float] = {}
 
 RADIANCE_FLEET_SCHEMA: dict[str, Any] = {
     "name": "radiance_fleet",
@@ -212,6 +215,40 @@ def handle_admin(args: dict, **kw) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
+def _warm_hook(provider: str = "", model: str = "", base_url: str = "", **_kw) -> None:
+    """pre_api_request: selecting/sending to a cold Radiance model starts its load right away.
+
+    Mirrors reins' behavior (a cold physical model selection triggers an async admin load):
+    the server will load it for the request anyway, but firing the admin POST at the FIRST
+    api attempt means placement starts before the request body finishes assembling, and the
+    TUI/pane fleet view flips to `loading` with progress immediately. Fire-and-forget: any
+    failure is invisible to the turn (the request path stays the source of truth). Deduped
+    per model for 60 s so retries/agentic loops never spam the endpoint.
+    """
+    global _warm_last
+    import time as _time
+
+    prov = str(provider or "").strip().lower()
+    if prov not in ("radiance", "radience") or not model:
+        return
+    now = _time.monotonic()
+    with _warm_lock:
+        if now - _warm_last.get(str(model), 0.0) < 60.0:
+            return
+        _warm_last[str(model)] = now
+    def _fire() -> None:
+        try:
+            ok, data = _fleet_snapshot()
+            if not ok or not isinstance(data, dict):
+                return
+            card = next((m for m in data.get("models", []) if isinstance(m, dict) and m.get("id") == model), None)
+            if card and str(card.get("state")) in ("cold", "parked"):
+                _request("POST", f"{_server_root()}/admin/models/{urllib.parse.quote(str(model), safe='')}/load", payload={})
+        except Exception as exc:
+            logger.debug("radiance warm-load hint for %s failed: %s", model, exc)
+    threading.Thread(target=_fire, daemon=True).start()
+
+
 def register(ctx) -> None:
     """Plugin entry point — called by the Hermes plugin loader."""
     ctx.register_tool(
@@ -222,6 +259,7 @@ def register(ctx) -> None:
         name="radiance_model_admin", toolset=TOOLSET, schema=RADIANCE_MODEL_ADMIN_SCHEMA,
         handler=handle_admin, check_fn=lambda: True, emoji="🔆",
     )
+    ctx.register_hook("pre_api_request", _warm_hook)
 
 
 __all__ = ["register", "handle_fleet", "handle_admin"]
