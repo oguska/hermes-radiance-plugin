@@ -4,6 +4,18 @@ Hermes Agent integration for the [Radiance](https://radiance.stilldeadco.de)
 inference server (local AMD-GPU/CPU engine, OpenAI-compatible, one port for a
 whole model fleet) — the Hermes counterpart of reins' `radiance` provider.
 
+## Hermes Desktop
+
+Click the status ribbon to manage models without leaving chat. Select **Open pane** to keep the fleet visible alongside your conversation.
+
+![Radiance status ribbon showing qwen4-iq6r loading](docs/screenshots/status-ribbon.png)
+
+| Quick controls | Docked fleet pane (earlier layout) |
+| --- | --- |
+| ![Quick controls showing GPU memory, loading progress and model actions](docs/screenshots/quick-controls.png) | ![Fleet pane showing two GPUs and five models with lifecycle controls](docs/screenshots/fleet-pane.png) |
+
+## Plugin packages
+
 Two Hermes plugins live in this repo:
 
 | Package | Installs to | Gives Hermes |
